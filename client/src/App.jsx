@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ShoppingBag, Mail, Lock, User, Phone, ArrowRight } from 'lucide-react';
 
-import Login from './pages/Login';
 import CustomerApp from './pages/CustomerApp';
 import RetailerApp from './pages/RetailerApp';
 import AgentApp from './pages/AgentApp';
@@ -27,9 +26,165 @@ const decodeTokenPayload = (token) => {
   }
 };
 
+// Built-in Login & Customer Registration Screen (works for all 4 roles)
+function AuthScreen({ setUser }) {
+  const [isRegister, setIsRegister] = useState(false);
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    password: '',
+    contactNumber: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const API_URL = import.meta.env.VITE_API_URL || '';
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError('');
+
+    try {
+      const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
+      const payload = isRegister
+        ? { ...formData, role: 'customer' }
+        : { email: formData.email, password: formData.password };
+
+      const res = await axios.post(`${API_URL}${endpoint}`, payload);
+      const token = res.data.token;
+
+      if (!token) {
+        setError('Authentication failed: No token received from server.');
+        setSubmitting(false);
+        return;
+      }
+
+      localStorage.setItem('token', token);
+      const userData = res.data.user || decodeTokenPayload(token);
+      setUser(userData);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Invalid credentials or server error.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-indigo-600 via-indigo-700 to-purple-800 flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden">
+        <div className="bg-indigo-600 p-6 text-white text-center">
+          <div className="w-14 h-14 bg-white/20 rounded-2xl flex items-center justify-center mx-auto mb-3">
+            <ShoppingBag className="w-8 h-8 text-white" />
+          </div>
+          <h1 className="text-2xl font-black tracking-tight">QuickComm</h1>
+          <p className="text-indigo-200 text-xs font-medium mt-1">
+            {isRegister ? 'Create your customer account' : 'Sign in to continue to your portal'}
+          </p>
+        </div>
+
+        <div className="p-6">
+          <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
+            <button
+              type="button"
+              onClick={() => { setIsRegister(false); setError(''); }}
+              className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
+                !isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setIsRegister(true); setError(''); }}
+              className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
+                isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          {error && (
+            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold text-center">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {isRegister && (
+              <>
+                <div className="relative">
+                  <User className="w-5 h-5 text-gray-400 absolute left-3 top-3.5" />
+                  <input
+                    type="text"
+                    placeholder="Full Name"
+                    required
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    className="w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div className="relative">
+                  <Phone className="w-5 h-5 text-gray-400 absolute left-3 top-3.5" />
+                  <input
+                    type="text"
+                    placeholder="Phone Number"
+                    required
+                    value={formData.contactNumber}
+                    onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
+                    className="w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="relative">
+              <Mail className="w-5 h-5 text-gray-400 absolute left-3 top-3.5" />
+              <input
+                type="email"
+                placeholder="Email Address"
+                required
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                className="w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="relative">
+              <Lock className="w-5 h-5 text-gray-400 absolute left-3 top-3.5" />
+              <input
+                type="password"
+                placeholder="Password"
+                required
+                value={formData.password}
+                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                className="w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-3.5 rounded-xl shadow-lg flex items-center justify-center gap-2 transition disabled:opacity-60"
+            >
+              {submitting ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <>
+                  {isRegister ? 'Create Account' : 'Continue'} <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState(() => {
-    // Synchronously restore user from token on initial load so refresh doesn't flash Login
     const token = localStorage.getItem('token');
     return token ? decodeTokenPayload(token) : null;
   });
@@ -47,7 +202,6 @@ export default function App() {
       }
 
       try {
-        // Fetch fresh user profile from backend
         const res = await axios.get(`${API_URL}/api/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -55,8 +209,7 @@ export default function App() {
           setUser(res.data);
         }
       } catch (err) {
-        // CRITICAL: Only log out if the backend explicitly rejects the token (401/403).
-        // If Render is waking up or there is a network blip, keep the user logged in!
+        // Only clear session if the server explicitly rejects the token (401/403)
         if (err.response && (err.response.status === 401 || err.response.status === 403)) {
           localStorage.removeItem('token');
           setUser(null);
@@ -69,7 +222,6 @@ export default function App() {
     verifySession();
   }, [API_URL]);
 
-  // Helper to route a logged-in user to their correct portal
   const getHomeRouteForRole = (role) => {
     if (role === 'admin') return '/admin';
     if (role === 'retailer') return '/retailer';
@@ -77,7 +229,6 @@ export default function App() {
     return '/';
   };
 
-  // Show a clean loading screen while verifying session on refresh
   if (authLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-indigo-600">
@@ -97,7 +248,7 @@ export default function App() {
             user ? (
               <Navigate to={getHomeRouteForRole(user.role)} replace />
             ) : (
-              <Login setUser={setUser} />
+              <AuthScreen setUser={setUser} />
             )
           }
         />
@@ -107,7 +258,7 @@ export default function App() {
           path="/"
           element={
             !user ? (
-              <Login setUser={setUser} />
+              <AuthScreen setUser={setUser} />
             ) : user.role === 'customer' ? (
               <CustomerApp />
             ) : (
@@ -121,7 +272,7 @@ export default function App() {
           path="/retailer/*"
           element={
             !user ? (
-              <Login setUser={setUser} />
+              <AuthScreen setUser={setUser} />
             ) : user.role === 'retailer' ? (
               <RetailerApp />
             ) : (
@@ -135,7 +286,7 @@ export default function App() {
           path="/agent/*"
           element={
             !user ? (
-              <Login setUser={setUser} />
+              <AuthScreen setUser={setUser} />
             ) : user.role === 'delivery_agent' ? (
               <AgentApp />
             ) : (
@@ -149,7 +300,7 @@ export default function App() {
           path="/admin/*"
           element={
             !user ? (
-              <Login setUser={setUser} />
+              <AuthScreen setUser={setUser} />
             ) : user.role === 'admin' ? (
               <AdminApp />
             ) : (
