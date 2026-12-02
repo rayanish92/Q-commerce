@@ -6,13 +6,27 @@ const fs = require('fs'); // REQUIRED for reading and modifying HTML
 require('dotenv').config();
 
 const app = express();
+
+// Disable ETags globally so Express doesn't return cached 304 responses for live data
+app.set('etag', false);
+
 app.use(cors());
-app.use(express.json());
+// Increased limit to 10mb so base64 profile pictures and product image uploads never fail
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // --- DATABASE CONNECTION ---
 mongoose.connect(process.env.MONGO_URI)
   .then(() => console.log("MongoDB Connected Successfully!"))
   .catch((err) => console.log("MongoDB Connection Error: ", err));
+
+// --- DISABLE CACHING FOR ALL API ROUTES ---
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  next();
+});
 
 // --- API ROUTES ---
 app.use('/api/auth', require('./routes/authRoutes'));
@@ -21,7 +35,9 @@ app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 
 // API Health Check
-app.get('/api/status', (req, res) => res.json({ status: "Success", message: "Quick Commerce API & Database are live!" }));
+app.get('/api/status', (req, res) => {
+  res.json({ status: "Success", message: "Quick Commerce API & Database are live!" });
+});
 
 // --- FRONTEND MULTI-PWA ROUTING LOGIC ---
 
@@ -32,7 +48,7 @@ app.use(express.static(path.join(__dirname, '../client/dist'), { index: false })
 // 2. The Smart Manifest Injector (Catches ALL frontend routes)
 app.get('*', (req, res) => {
   const indexPath = path.join(__dirname, '../client/dist/index.html');
-  
+
   fs.readFile(indexPath, 'utf8', (err, htmlData) => {
     if (err) {
       console.error('Error reading index.html', err);
@@ -40,7 +56,7 @@ app.get('*', (req, res) => {
     }
 
     // A. Figure out which portal the user is asking for based on the URL
-    let manifestToUse = '/manifest-customer.json'; 
+    let manifestToUse = '/manifest-customer.json';
     if (req.path.startsWith('/admin')) {
       manifestToUse = '/manifest-admin.json';
     } else if (req.path.startsWith('/retailer')) {
@@ -58,7 +74,8 @@ app.get('*', (req, res) => {
       `  <link rel="manifest" href="${manifestToUse}">\n</head>`
     );
 
-    // D. Send the perfectly formatted HTML to Chrome
+    // D. Prevent browser from caching old index.html shells after new deployments
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.send(finalHtml);
   });
 });
