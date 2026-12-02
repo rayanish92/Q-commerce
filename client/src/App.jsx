@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { Loader2, ShoppingBag, Mail, Lock, User, Phone, ArrowRight } from 'lucide-react';
@@ -26,8 +26,8 @@ const decodeTokenPayload = (token) => {
   }
 };
 
-// Built-in Login & Customer Registration Screen (works for all 4 roles)
-function AuthScreen({ setUser }) {
+// Built-in Login & Customer Registration Screen (with Google Login for Customers)
+function AuthScreen({ setUser, isCustomerPortal = false }) {
   const [isRegister, setIsRegister] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -37,8 +37,82 @@ function AuthScreen({ setUser }) {
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const googleBtnRef = useRef(null);
 
   const API_URL = import.meta.env.VITE_API_URL || '';
+  const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+
+  // Initialize Google Identity Services button on the Customer portal
+  useEffect(() => {
+    if (!isCustomerPortal || !GOOGLE_CLIENT_ID) return;
+
+    const handleGoogleCallback = async (response) => {
+      setSubmitting(true);
+      setError('');
+      try {
+        const googleProfile = decodeTokenPayload(response.credential);
+        const res = await axios.post(`${API_URL}/api/auth/google`, {
+          credential: response.credential,
+          token: response.credential,
+          email: googleProfile?.email,
+          name: googleProfile?.name,
+          profilePic: googleProfile?.picture,
+        });
+
+        const token = res.data.token;
+        if (!token) {
+          setError('Google login failed: No token received from server.');
+          setSubmitting(false);
+          return;
+        }
+
+        localStorage.setItem('token', token);
+        const decodedUser = res.data.user || decodeTokenPayload(token) || {};
+        if (!decodedUser.profilePic && googleProfile?.picture) {
+          decodedUser.profilePic = googleProfile.picture;
+        }
+        setUser(decodedUser);
+      } catch (err) {
+        setError(err.response?.data?.message || 'Google Sign-In failed. Please try again.');
+      } finally {
+        setSubmitting(false);
+      }
+    };
+
+    const renderGoogleButton = () => {
+      if (window.google && googleBtnRef.current) {
+        window.google.accounts.id.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          callback: handleGoogleCallback,
+        });
+        googleBtnRef.current.innerHTML = '';
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          theme: 'outline',
+          size: 'large',
+          width: 340,
+          text: 'continue_with',
+          shape: 'pill',
+        });
+      }
+    };
+
+    if (window.google && window.google.accounts) {
+      renderGoogleButton();
+    } else {
+      let script = document.querySelector('#google-gsi-script');
+      if (!script) {
+        script = document.createElement('script');
+        script.id = 'google-gsi-script';
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        script.onload = renderGoogleButton;
+        document.head.appendChild(script);
+      } else {
+        script.addEventListener('load', renderGoogleButton);
+      }
+    }
+  }, [isCustomerPortal, GOOGLE_CLIENT_ID, API_URL, setUser]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -79,31 +153,59 @@ function AuthScreen({ setUser }) {
           </div>
           <h1 className="text-2xl font-black tracking-tight">QuickComm</h1>
           <p className="text-indigo-200 text-xs font-medium mt-1">
-            {isRegister ? 'Create your customer account' : 'Sign in to continue to your portal'}
+            {isCustomerPortal
+              ? isRegister
+                ? 'Create your customer account'
+                : 'Sign in to start shopping'
+              : 'Staff & Partner Portal Sign In'}
           </p>
         </div>
 
         <div className="p-6">
-          <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
-            <button
-              type="button"
-              onClick={() => { setIsRegister(false); setError(''); }}
-              className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
-                !isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setIsRegister(true); setError(''); }}
-              className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
-                isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
+          {/* GOOGLE LOGIN SECTION (Customer Page Only) */}
+          {isCustomerPortal && (
+            <div className="mb-5">
+              {GOOGLE_CLIENT_ID ? (
+                <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]" />
+              ) : (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold text-center">
+                  Add <code className="font-mono font-bold">VITE_GOOGLE_CLIENT_ID</code> in Render Environment Variables to enable Google Sign-In.
+                </div>
+              )}
+
+              <div className="relative flex py-4 items-center">
+                <div className="flex-grow border-t border-gray-200"></div>
+                <span className="flex-shrink-0 mx-3 text-gray-400 text-[11px] font-bold uppercase tracking-wider">
+                  Or continue with email
+                </span>
+                <div className="flex-grow border-t border-gray-200"></div>
+              </div>
+            </div>
+          )}
+
+          {/* SIGN IN / SIGN UP TABS (Customer Portal Only) */}
+          {isCustomerPortal && (
+            <div className="flex bg-gray-100 p-1 rounded-xl mb-5">
+              <button
+                type="button"
+                onClick={() => { setIsRegister(false); setError(''); }}
+                className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
+                  !isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsRegister(true); setError(''); }}
+                className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${
+                  isRegister ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold text-center">
@@ -112,7 +214,7 @@ function AuthScreen({ setUser }) {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {isRegister && (
+            {isCustomerPortal && isRegister && (
               <>
                 <div className="relative">
                   <User className="w-5 h-5 text-gray-400 absolute left-3 top-3.5" />
@@ -172,7 +274,7 @@ function AuthScreen({ setUser }) {
                 <Loader2 className="w-5 h-5 animate-spin" />
               ) : (
                 <>
-                  {isRegister ? 'Create Account' : 'Continue'} <ArrowRight className="w-4 h-4" />
+                  {isCustomerPortal && isRegister ? 'Create Account' : 'Continue'} <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
@@ -209,7 +311,6 @@ export default function App() {
           setUser(res.data);
         }
       } catch (err) {
-        // Only clear session if the server explicitly rejects the token (401/403)
         if (err.response && (err.response.status === 401 || err.response.status === 403)) {
           localStorage.removeItem('token');
           setUser(null);
@@ -248,7 +349,7 @@ export default function App() {
             user ? (
               <Navigate to={getHomeRouteForRole(user.role)} replace />
             ) : (
-              <AuthScreen setUser={setUser} />
+              <AuthScreen setUser={setUser} isCustomerPortal={true} />
             )
           }
         />
@@ -258,7 +359,7 @@ export default function App() {
           path="/"
           element={
             !user ? (
-              <AuthScreen setUser={setUser} />
+              <AuthScreen setUser={setUser} isCustomerPortal={true} />
             ) : user.role === 'customer' ? (
               <CustomerApp />
             ) : (
@@ -272,7 +373,7 @@ export default function App() {
           path="/retailer/*"
           element={
             !user ? (
-              <AuthScreen setUser={setUser} />
+              <AuthScreen setUser={setUser} isCustomerPortal={false} />
             ) : user.role === 'retailer' ? (
               <RetailerApp />
             ) : (
@@ -286,7 +387,7 @@ export default function App() {
           path="/agent/*"
           element={
             !user ? (
-              <AuthScreen setUser={setUser} />
+              <AuthScreen setUser={setUser} isCustomerPortal={false} />
             ) : user.role === 'delivery_agent' ? (
               <AgentApp />
             ) : (
@@ -300,7 +401,7 @@ export default function App() {
           path="/admin/*"
           element={
             !user ? (
-              <AuthScreen setUser={setUser} />
+              <AuthScreen setUser={setUser} isCustomerPortal={false} />
             ) : user.role === 'admin' ? (
               <AdminApp />
             ) : (
