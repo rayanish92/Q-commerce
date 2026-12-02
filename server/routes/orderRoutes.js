@@ -15,7 +15,6 @@ const calcDist = (lat1, lon1, lat2, lon2) => {
 };
 
 const findNearestRetailerForItems = async (items, lng, lat, excludeRetailerIds = []) => {
-  // Safe fallback search logic
   const allRetailers = await User.find({ role: 'retailer', _id: { $nin: excludeRetailerIds } });
   const nearbyRetailers = allRetailers.filter(r => {
     if (!r.location || !r.location.coordinates || r.location.coordinates.length < 2) return false;
@@ -54,8 +53,6 @@ const autoAssignAgent = async (order, retailerId) => {
     }
     
     const [lng, lat] = retailer.location.coordinates;
-    
-    // Fetch ALL online agents and do the math in JavaScript
     const onlineAgents = await User.find({ role: 'delivery_agent', isOnline: true });
     
     let nearestAgent = null;
@@ -152,7 +149,7 @@ router.get('/retailer-orders', verifyRetailerOrAdmin, async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     let matchQuery = { "subOrders.retailerId": req.user.id };
-    if (startDate && endDate) matchQuery.createdAt = { $gte: new Date(startDate), $lte: new Date(new Date(endDate).setHours(23, 59, 59)) };
+    if (startDate && endDate) matchQuery.createdAt = { $gte: new Date(startDate),$lte: new Date(new Date(endDate).setHours(23, 59, 59)) };
     const orders = await Order.find(matchQuery).sort({ createdAt: -1 });
     const filteredOrders = orders.map(order => ({
       _id: order._id, orderId: order.orderId, createdAt: order.createdAt, deliveryAddress: order.deliveryAddress,
@@ -162,7 +159,6 @@ router.get('/retailer-orders', verifyRetailerOrAdmin, async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Error fetching orders' }); }
 });
 
-// CRITICAL FIX: AGGRESSIVE ERROR HANDLING ON ACCEPT/REJECT
 router.put('/:orderId/suborder/:subOrderId', verifyRetailerOrAdmin, async (req, res) => {
   try {
     const { action } = req.body;
@@ -175,7 +171,6 @@ router.put('/:orderId/suborder/:subOrderId', verifyRetailerOrAdmin, async (req, 
     if (action === 'Accept') {
       subOrder.status = 'Accepted';
       
-      // Deduct quantity to lock inventory
       for (let item of subOrder.items) {
         const qtyToDeduct = Number(item.cartQty || item.quantity || 1);
         await Product.findOneAndUpdate({ retailerId: req.user.id, name: item.name }, { $inc: { quantity: -qtyToDeduct } });
@@ -209,14 +204,18 @@ router.put('/:orderId/suborder/:subOrderId', verifyRetailerOrAdmin, async (req, 
   }
 });
 
+// ADMIN GLOBAL ORDERS (Populates retailer name, shopName, contactNumber, and location)
 router.get('/all-orders', verifyAdmin, async (req, res) => {
   try {
     const { retailerId, startDate, endDate, location } = req.query;
     let query = {};
-    if (startDate && endDate) query.createdAt = { $gte: new Date(startDate), $lte: new Date(new Date(endDate).setHours(23, 59, 59)) };
+    if (startDate && endDate) query.createdAt = { $gte: new Date(startDate),$lte: new Date(new Date(endDate).setHours(23, 59, 59)) };
     if (retailerId) query['subOrders.retailerId'] = retailerId;
-    if (location) query.deliveryAddress = { $regex: location, $options: 'i' };
-    const orders = await Order.find(query).populate('customerId', 'name email contactNumber').populate('subOrders.retailerId', 'shopName location').sort({ createdAt: -1 });
+    if (location) query.deliveryAddress = { $regex: location,$options: 'i' };
+    const orders = await Order.find(query)
+      .populate('customerId', 'name email contactNumber')
+      .populate('subOrders.retailerId', 'name shopName contactNumber location')
+      .sort({ createdAt: -1 });
     res.status(200).json(orders);
   } catch (err) { res.status(500).json({ message: 'Error fetching global orders' }); }
 });
@@ -257,7 +256,7 @@ router.get('/agent-deliveries', verifyToken, async (req, res) => {
   try {
     const orders = await Order.find({ deliveryAgent: req.user.id })
       .populate('customerId', 'name address contactNumber')
-      .populate('subOrders.retailerId', 'shopName address location contactNumber')
+      .populate('subOrders.retailerId', 'name shopName address location contactNumber')
       .sort({ createdAt: -1 });
 
     const mappedOrders = orders.map(order => {
