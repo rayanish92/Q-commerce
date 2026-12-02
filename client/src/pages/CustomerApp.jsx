@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { ShoppingBag, Search, MapPin, LogOut, Loader2, Home, ShoppingCart, User as UserIcon, Trash2, ChevronRight, Smartphone, Crosshair, ArrowLeft, Receipt, CheckCircle, Edit2, Info, Camera, Phone, Mail, MessageSquare } from 'lucide-react';
+import { ShoppingBag, Search, MapPin, LogOut, Loader2, Home, ShoppingCart, User as UserIcon, Trash2, ChevronRight, Smartphone, Crosshair, ArrowLeft, Receipt, CheckCircle, Edit2, Info, Camera, Phone, Mail, MessageSquare, RefreshCw } from 'lucide-react';
 
 export default function CustomerApp() {
   const MERCHANT_UPI_ID = "your-merchant-id@bank"; 
@@ -11,6 +11,8 @@ export default function CustomerApp() {
   
   const [products, setProducts] = useState([]);
   const [myOrders, setMyOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null); 
   
   const [userProfile, setUserProfile] = useState({});
@@ -43,7 +45,7 @@ export default function CustomerApp() {
   const [utrNumber, setUtrNumber] = useState('');
   const [deliveryFee, setDeliveryFee] = useState(25);
 
-  // CATEGORIES (Pharmacy removed)
+  // CATEGORIES (Pharmacy hidden)
   const baseCategories = ['All', 'Groceries', 'Vegetables', 'Fruits', 'Dairy', 'Snacks', 'Beverages', 'Meat & Seafood', 'Bakery', 'Personal Care', 'Home & Kitchen'];
 
   const API_URL = import.meta.env.VITE_API_URL || '';
@@ -64,23 +66,37 @@ export default function CustomerApp() {
     }
   }, [GOOGLE_MAPS_API_KEY]);
 
+  // Initial Load: Profile, Location, and Pre-fetch Orders
   useEffect(() => { 
     fetchUserProfile(); 
-    detectLocation(); 
+    detectLocation();
+    fetchMyOrders(true);
   }, []);
   
+  // HOME TAB PRODUCT SYNC
   useEffect(() => {
-    if (activeTab === 'home') fetchNearbyProducts(false);
-    if (activeTab === 'account' && accountSubTab === 'orders') fetchMyOrders(false);
-    
-    // Background Auto-Sync every 8 seconds (SILENT)
+    if (activeTab !== 'home') return;
+    fetchNearbyProducts(false);
+
     const interval = setInterval(() => {
-      if (activeTab === 'home') fetchNearbyProducts(true);
-      if (activeTab === 'account' && accountSubTab === 'orders') fetchMyOrders(true);
+      fetchNearbyProducts(true);
     }, 8000);
 
     return () => clearInterval(interval);
   }, [category, activeTab, location.lat, location.lng, selectedAddress]);
+
+  // ORDERS TAB SYNC (FIX: Now properly watches accountSubTab!)
+  useEffect(() => {
+    if (activeTab === 'account' && accountSubTab === 'orders') {
+      fetchMyOrders(myOrders.length > 0);
+
+      const interval = setInterval(() => {
+        fetchMyOrders(true);
+      }, 8000);
+
+      return () => clearInterval(interval);
+    }
+  }, [activeTab, accountSubTab]);
 
   useEffect(() => {
     const fetchFee = async () => {
@@ -245,16 +261,29 @@ export default function CustomerApp() {
       const lng = selectedAddress ? selectedAddress.lng : location.lng;
       const res = await axios.get(`${API_URL}/api/products/nearby?lng=${lng}&lat=${lat}&category=${category}`, getAuth());
       const uniqueProducts = []; const seenNames = new Set();
-      res.data.forEach(p => { if (!seenNames.has(p.name)) { seenNames.add(p.name); uniqueProducts.push(p); } });
+      (res.data || []).forEach(p => { if (!seenNames.has(p.name)) { seenNames.add(p.name); uniqueProducts.push(p); } });
       setProducts(uniqueProducts);
     } catch (err) {} finally { if (!isSilent) setLoading(false); }
   };
 
   const fetchMyOrders = async (isSilent = false) => { 
+    if (!isSilent) {
+      setOrdersLoading(true);
+      setOrdersError('');
+    }
     try { 
       const res = await axios.get(`${API_URL}/api/orders/my-orders`, getAuth());
-      if (res.data) setMyOrders(res.data);
-    } catch(err){} 
+      if (Array.isArray(res.data)) {
+        setMyOrders(res.data);
+        setOrdersError('');
+      }
+    } catch (err) {
+      if (!isSilent) {
+        setOrdersError('Could not load orders right now. Tap Refresh to try again.');
+      }
+    } finally {
+      if (!isSilent) setOrdersLoading(false);
+    }
   };
 
   const handleSaveAddress = async (e) => {
@@ -318,7 +347,7 @@ export default function CustomerApp() {
     if (paymentMethod === 'UPI' && utrNumber.length < 6) return alert("Please enter a valid UTR / Reference number to verify your payment.");
 
     try {
-      await axios.post(`${API_URL}/api/orders/create`, {
+      const res = await axios.post(`${API_URL}/api/orders/create`, {
         items: cart.map(i => ({ name: i.name, cartQty: i.cartQty, price: i.sellingPrice, retailerPrice: i.retailerPrice })),
         totalAmount: grandTotal, 
         paymentMethod: paymentMethod === 'UPI' ? `UPI (UTR: ${utrNumber})` : 'COD', 
@@ -326,9 +355,13 @@ export default function CustomerApp() {
         lat: orderLat, lng: orderLng
       }, getAuth());
       
+      if (res.data?.order) {
+        setMyOrders(prev => [res.data.order, ...prev]);
+      }
       setCart([]); setUpiStatus('pending'); setUtrNumber('');
       alert("Order Successfully Placed!");
-      setActiveTab('account'); setAccountSubTab('orders');
+      setActiveTab('account'); setAccountSubTab('orders'); setSelectedOrder(null);
+      fetchMyOrders(false);
     } catch (err) { alert(err.response?.data?.message || "Failed to place order."); }
   };
 
@@ -510,7 +543,7 @@ export default function CustomerApp() {
                 <nav className="space-y-1">
                   <button onClick={() => setAccountSubTab('profile')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition ${accountSubTab === 'profile' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-50'}`}><UserIcon className="w-5 h-5"/> Profile</button>
                   <button onClick={() => setAccountSubTab('addresses')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition ${accountSubTab === 'addresses' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-50'}`}><MapPin className="w-5 h-5"/> Addresses</button>
-                  <button onClick={() => setAccountSubTab('orders')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition ${accountSubTab === 'orders' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-50'}`}><ShoppingBag className="w-5 h-5"/> My Orders</button>
+                  <button onClick={() => { setAccountSubTab('orders'); setSelectedOrder(null); fetchMyOrders(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition ${accountSubTab === 'orders' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-50'}`}><ShoppingBag className="w-5 h-5"/> My Orders</button>
                   <button onClick={() => setAccountSubTab('contact')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition ${accountSubTab === 'contact' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-50'}`}><MessageSquare className="w-5 h-5"/> Contact Us</button>
                 </nav>
                 <button onClick={() => { localStorage.clear(); window.location.href='/'; }} className="w-full mt-8 flex items-center justify-center gap-2 text-red-500 font-bold py-3 hover:bg-red-50 rounded-xl transition"><LogOut className="w-5 h-5"/> Sign Out</button>
@@ -593,19 +626,72 @@ export default function CustomerApp() {
 
               {accountSubTab === 'orders' && !selectedOrder && (
                 <div className="space-y-4">
-                  <h3 className="font-bold text-gray-800 text-lg mb-4">Order History</h3>
-                  {myOrders.length === 0 && <p className="text-gray-500 font-bold p-4 text-center border rounded-xl bg-white">You haven't placed any orders yet.</p>}
-                  {myOrders.map(order => (
-                    <div key={order._id} onClick={() => setSelectedOrder(order)} className="bg-white rounded-2xl shadow-sm border p-5 hover:shadow-md transition cursor-pointer">
-                      <div className="flex justify-between items-center">
-                        <div><p className="font-mono text-xs font-bold text-gray-400">{order.orderId}</p><p className="text-sm font-bold text-gray-800 mt-1">{new Date(order.createdAt).toLocaleDateString()}</p></div>
-                        <div className="text-right">
-                           <span className={`text-[10px] uppercase font-bold px-2 py-1 rounded ${order.status.includes('Cancel') ? 'bg-red-100 text-red-800' : order.status.includes('Placed') ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>{order.status}</span>
-                           <p className="font-extrabold text-lg mt-1 text-gray-900">₹{order.totalAmount}</p>
-                        </div>
-                      </div>
+                  <div className="flex justify-between items-center mb-2">
+                    <h3 className="font-bold text-gray-800 text-lg">Order History</h3>
+                    <button
+                      onClick={() => fetchMyOrders(false)}
+                      disabled={ordersLoading}
+                      className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${ordersLoading ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                  </div>
+
+                  {ordersError && (
+                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-bold rounded-xl">
+                      {ordersError}
                     </div>
-                  ))}
+                  )}
+
+                  {ordersLoading && myOrders.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-12 bg-white rounded-2xl border text-indigo-600">
+                      <Loader2 className="w-8 h-8 animate-spin mb-2" />
+                      <p className="text-xs font-bold text-gray-500">Loading your orders...</p>
+                    </div>
+                  ) : myOrders.length === 0 ? (
+                    <p className="text-gray-500 font-bold p-6 text-center border rounded-xl bg-white">
+                      You haven't placed any orders yet.
+                    </p>
+                  ) : (
+                    myOrders.map(order => {
+                      const totalItems = (order.subOrders || []).reduce(
+                        (acc, sub) => acc + (sub.items || []).reduce((s, i) => s + (i.cartQty || i.quantity || 1), 0),
+                        0
+                      );
+                      return (
+                        <div key={order._id} onClick={() => setSelectedOrder(order)} className="bg-white rounded-2xl shadow-sm border p-5 hover:shadow-md transition cursor-pointer">
+                          <div className="flex justify-between items-center">
+                            <div>
+                              <p className="font-mono text-xs font-bold text-gray-400">{order.orderId}</p>
+                              <p className="text-sm font-bold text-gray-800 mt-1">
+                                {new Date(order.createdAt).toLocaleDateString()} • {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </p>
+                              {totalItems > 0 && (
+                                <p className="text-xs text-gray-500 mt-1">{totalItems} {totalItems === 1 ? 'item' : 'items'}</p>
+                              )}
+                            </div>
+                            <div className="text-right">
+                              <span className={`text-[10px] uppercase font-bold px-2 py-1 rounded ${
+                                order.status.includes('Cancel') || order.status.includes('Reject')
+                                  ? 'bg-red-100 text-red-800'
+                                  : order.status === 'Delivered'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : order.status === 'Assigned' || order.status === 'Picked_Up'
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : order.status.includes('Placed')
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-green-100 text-green-800'
+                              }`}>
+                                {order.status.replace('_', ' ')}
+                              </span>
+                              <p className="font-extrabold text-lg mt-1 text-gray-900">₹{order.totalAmount}</p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               )}
 
@@ -636,7 +722,7 @@ export default function CustomerApp() {
                   <div className="mb-6"><p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Delivery Location</p><p className="text-sm font-medium text-gray-800 bg-gray-50 p-3 rounded-lg border">{selectedOrder.deliveryAddress}</p></div>
                   <div className="mb-6"><p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Products Ordered</p>
                     <div className="space-y-2">
-                      {selectedOrder.subOrders.flatMap(sub => sub.items).map((item, idx) => (
+                      {(selectedOrder.subOrders || []).flatMap(sub => sub.items || []).map((item, idx) => (
                            <div key={idx} className="flex justify-between items-center p-2 border-b">
                              <div className="flex items-center gap-3"><span className="font-bold text-sm bg-gray-100 px-2 py-1 rounded">{item.cartQty || item.quantity || 1}x</span><span className="font-bold text-gray-800">{item.name}</span></div>
                              <span className="font-medium text-gray-600">₹{item.price * (item.cartQty || item.quantity || 1)}</span>
@@ -645,7 +731,7 @@ export default function CustomerApp() {
                     </div>
                   </div>
                   <div className="bg-gray-50 p-4 rounded-xl border">
-                    <div className="flex justify-between text-xl font-extrabold text-gray-900 pt-3"><span>Total Paid via {selectedOrder.paymentMethod.split(' ')[0]}</span><span>₹{selectedOrder.totalAmount}</span></div>
+                    <div className="flex justify-between text-xl font-extrabold text-gray-900 pt-3"><span>Total Paid via {(selectedOrder.paymentMethod || 'COD').split(' ')[0]}</span><span>₹{selectedOrder.totalAmount}</span></div>
                   </div>
                 </div>
               )}
@@ -677,7 +763,7 @@ export default function CustomerApp() {
       <nav className="fixed bottom-0 w-full bg-white border-t flex justify-around items-center pb-safe pt-2 px-2 z-30 h-16 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
         <button onClick={() => setActiveTab('home')} className={`flex flex-col items-center flex-1 ${activeTab==='home' ? 'text-indigo-600' : 'text-gray-400'}`}><Home className="w-6 h-6 mb-1"/><span className="text-[10px] font-bold">Home</span></button>
         <button onClick={() => setActiveTab('cart')} className={`flex flex-col items-center flex-1 relative ${activeTab==='cart'||activeTab==='checkout' ? 'text-pink-600' : 'text-gray-400'}`}><ShoppingCart className="w-6 h-6 mb-1"/>{cart.length>0&&<span className="absolute -top-1 right-4 bg-pink-500 text-white text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded-full shadow-sm">{cart.reduce((s,i)=>s+i.cartQty,0)}</span>}<span className="text-[10px] font-bold">Cart</span></button>
-        <button onClick={() => { setActiveTab('account'); setAccountSubTab('profile'); }} className={`flex flex-col items-center flex-1 ${activeTab==='account' ? 'text-indigo-600' : 'text-gray-400'}`}><UserIcon className="w-6 h-6 mb-1"/><span className="text-[10px] font-bold">Account</span></button>
+        <button onClick={() => { setActiveTab('account'); setAccountSubTab('profile'); setSelectedOrder(null); }} className={`flex flex-col items-center flex-1 ${activeTab==='account' ? 'text-indigo-600' : 'text-gray-400'}`}><UserIcon className="w-6 h-6 mb-1"/><span className="text-[10px] font-bold">Account</span></button>
       </nav>
     </div>
   );
